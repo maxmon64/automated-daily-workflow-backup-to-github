@@ -1,0 +1,388 @@
+{
+  "name": "Automated daily workflow backup to GitHub",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks"
+            }
+          ]
+        }
+      },
+      "id": "2aafc10f-0bb7-419f-a6b3-fa90f5f68653",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "position": [
+        368,
+        240
+      ],
+      "typeVersion": 1.2
+    },
+    {
+      "parameters": {
+        "url": "http://192.168.178.105:5678/api/v1/workflows",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "da87b4f8-4507-456b-bfc3-3ae7d9400449",
+      "name": "Retrieve workflows",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        848,
+        240
+      ],
+      "typeVersion": 4.2,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "vRRgHzFAcT0usHst",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const workflows = $input.first().json.data;\nreturn workflows.map(wf => ({ json: wf }));"
+      },
+      "id": "aa11bb22-cc33-4dd4-ee55-ff6677889900",
+      "name": "Split Workflows",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1008,
+        240
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "fieldsToAggregate": {
+          "fieldToAggregate": [
+            {
+              "fieldToAggregate": "name"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6cd7d968-6fa0-4ab0-ac58-ceb15c8b7b4a",
+      "name": "Aggregate",
+      "type": "n8n-nodes-base.aggregate",
+      "position": [
+        688,
+        240
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "file",
+        "operation": "list",
+        "owner": {
+          "__rl": true,
+          "value": "maxmon64",
+          "mode": "name"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "n8nbackup",
+          "mode": "name"
+        },
+        "filePath": "="
+      },
+      "id": "854f6e82-babb-474e-a138-2a6c398fd60e",
+      "name": "List files from repo",
+      "type": "n8n-nodes-base.github",
+      "position": [
+        528,
+        240
+      ],
+      "webhookId": "354d699e-44b0-4444-9d31-af7fd4ff5561",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "credentials": {
+        "githubOAuth2Api": {
+          "id": "P7g262tNToMn3gkN",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "toJson",
+        "mode": "each",
+        "options": {
+          "format": true
+        }
+      },
+      "id": "43990124-eac4-4c57-9da3-39053d9e5850",
+      "name": "Json file",
+      "type": "n8n-nodes-base.convertToFile",
+      "position": [
+        1136,
+        240
+      ],
+      "typeVersion": 1.1
+    },
+    {
+      "parameters": {
+        "operation": "binaryToPropery",
+        "options": {}
+      },
+      "id": "956de457-4d05-4ea8-be7b-390861a739d4",
+      "name": "To base64",
+      "type": "n8n-nodes-base.extractFromFile",
+      "position": [
+        1248,
+        240
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fe4a36ef-9f04-40e3-99bd-cc517a49b440",
+              "name": "commitDate",
+              "type": "string",
+              "value": "={{ $now.format('dd-MM-yyyy/H:mm') }}"
+            },
+            {
+              "id": "b0fe1bcc-e79c-4a6b-b8b4-44222c8bf4e8",
+              "name": "fileName",
+              "type": "string",
+              "value": "={{ $('Split Workflows').item.json.name.replace(/\\s+/g, '-').replace(/[^a-zA-Z0-9\\-]/g, '').toLowerCase() }}.json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1bfedd8f-1921-4f33-aa45-7ab612f26059",
+      "name": "Commit date & file name",
+      "type": "n8n-nodes-base.set",
+      "position": [
+        1376,
+        240
+      ],
+      "typeVersion": 3.4
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the target filename for this workflow\nconst fileName = $('Commit date & file name').item.json.fileName;\n\n// Look up the sha from the repo file listing\nconst repoFiles = $('List files from repo').all();\nconst match = repoFiles.find(f => f.json.name === fileName);\n\n// Build the GitHub Contents API request body\nconst body = {\n  message: 'backup-' + $('Commit date & file name').item.json.commitDate,\n  content: $('To base64').item.json.data\n};\n\n// If the file already exists, include sha (required for updates)\nif (match && match.json.sha) {\n  body.sha = match.json.sha;\n}\n\nreturn {\n  json: {\n    filePath: fileName,\n    putBody: body,\n    isUpdate: !!(match && match.json.sha)\n  }\n};"
+      },
+      "id": "bb11cc22-dd33-4ee4-ff55-001122334455",
+      "name": "Resolve SHA",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1536,
+        240
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.github.com/repos/maxmon64/n8nbackup/contents/{{ $json.filePath }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.putBody) }}",
+        "options": {}
+      },
+      "id": "cc22dd33-ee44-4ff5-0011-223344556677",
+      "name": "Push to GitHub",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        1696,
+        240
+      ],
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "githubOAuth2Api": {
+          "id": "P7g262tNToMn3gkN",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "### Retrieve previous file names from Github",
+        "height": 380,
+        "width": 300,
+        "color": 5
+      },
+      "id": "fc258985-2621-42a3-9bc6-01048a92b702",
+      "name": "Sticky Note1",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        512,
+        112
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### Retrieve and process workflows from n8n API",
+        "height": 380,
+        "width": 560,
+        "color": 3
+      },
+      "id": "2f36af66-12ca-451a-a1ca-c5a71b94b644",
+      "name": "Sticky Note2",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        832,
+        112
+      ],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "content": "### Resolve SHA + push to GitHub",
+        "height": 380,
+        "width": 400,
+        "color": 4
+      },
+      "id": "dc914f31-e6b5-43b0-8a4e-f9f46118fa30",
+      "name": "Sticky Note3",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1472,
+        112
+      ],
+      "typeVersion": 1
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "List files from repo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List files from repo": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Retrieve workflows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retrieve workflows": {
+      "main": [
+        [
+          {
+            "node": "Split Workflows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Workflows": {
+      "main": [
+        [
+          {
+            "node": "Json file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Json file": {
+      "main": [
+        [
+          {
+            "node": "To base64",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To base64": {
+      "main": [
+        [
+          {
+            "node": "Commit date & file name",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commit date & file name": {
+      "main": [
+        [
+          {
+            "node": "Resolve SHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve SHA": {
+      "main": [
+        [
+          {
+            "node": "Push to GitHub",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "5cd2e1be-117d-48c9-b5f4-c9360b03ec74",
+  "meta": {
+    "templateId": "4064",
+    "instanceId": "0d5273372263c9a9c7c931ade53941b54ff398ef43dea046ded6a0fa13ae9da2"
+  },
+  "id": "ERqVr76MXI0zrJ7J",
+  "tags": []
+}
